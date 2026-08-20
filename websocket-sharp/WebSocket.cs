@@ -112,6 +112,7 @@ namespace WebSocketSharp
     private string                         _origin;
     private ManualResetEvent               _pongReceived;
     private bool                           _preAuth;
+    private bool                           _preAuthProxy;
     private string                         _protocol;
     private string[]                       _protocols;
     private NetworkCredential              _proxyCredentials;
@@ -2530,6 +2531,12 @@ namespace WebSocketSharp
     {
       var req = HttpRequest.CreateConnectRequest (_uri);
 
+      if (_proxyCredentials != null && _preAuthProxy) {
+        var pares = new AuthenticationResponse (_proxyCredentials);
+
+        req.Headers["Proxy-Authorization"] = pares.ToString ();
+      }
+
       var timeout = 90000;
       var res = req.GetResponse (_stream, timeout);
 
@@ -2557,12 +2564,15 @@ namespace WebSocketSharp
 
         req.Headers["Proxy-Authorization"] = ares.ToString ();
 
-        if (res.CloseConnection) {
-          releaseClientResources ();
+        // A proxy server may close the connection after the 407 response
+        // without advertising it with the Connection header, and the message
+        // body of the response is left unread if it is chunked. So a new
+        // connection is always used for the retry.
 
-          _tcpClient = createTcpClient (_proxyUri.DnsSafeHost, _proxyUri.Port);
-          _stream = _tcpClient.GetStream ();
-        }
+        releaseClientResources ();
+
+        _tcpClient = createTcpClient (_proxyUri.DnsSafeHost, _proxyUri.Port);
+        _stream = _tcpClient.GetStream ();
 
         timeout = 15000;
         res = req.GetResponse (_stream, timeout);
@@ -4407,6 +4417,106 @@ namespace WebSocketSharp
     /// </exception>
     public void SetProxy (string url, string username, string password)
     {
+        SetProxy (url, username, password, false);
+    }
+
+    /// <summary>
+    /// Sets the URL of the HTTP proxy server through which to connect,
+    /// the credentials for the HTTP proxy authentication (Basic/Digest),
+    /// and whether the credentials are sent with the connect request.
+    /// </summary>
+    /// <param name="url">
+    ///   <para>
+    ///   A <see cref="string"/> that specifies the URL of the proxy
+    ///   server through which to connect.
+    ///   </para>
+    ///   <para>
+    ///   The syntax is http://&lt;host&gt;[:&lt;port&gt;].
+    ///   </para>
+    ///   <para>
+    ///   <see langword="null"/> or an empty string if the URL and
+    ///   the credentials need to be initialized.
+    ///   </para>
+    /// </param>
+    /// <param name="username">
+    ///   <para>
+    ///   A <see cref="string"/> that specifies the username associated
+    ///   with the credentials.
+    ///   </para>
+    ///   <para>
+    ///   <see langword="null"/> or an empty string if the credentials
+    ///   are not necessary.
+    ///   </para>
+    /// </param>
+    /// <param name="password">
+    ///   <para>
+    ///   A <see cref="string"/> that specifies the password for the
+    ///   username associated with the credentials.
+    ///   </para>
+    ///   <para>
+    ///   <see langword="null"/> or an empty string if not necessary.
+    ///   </para>
+    /// </param>
+    /// <param name="preAuth">
+    ///   <para>
+    ///   A <see cref="bool"/>: <c>true</c> if the credentials are sent
+    ///   with the first connect request to the proxy server; otherwise,
+    ///   <c>false</c>.
+    ///   </para>
+    ///   <para>
+    ///   The credentials are sent as the Basic authentication, so they
+    ///   are exposed to the proxy server without its authentication
+    ///   challenge.
+    ///   </para>
+    /// </param>
+    /// <exception cref="ArgumentException">
+    ///   <para>
+    ///   <paramref name="url"/> is not an absolute URI string.
+    ///   </para>
+    ///   <para>
+    ///   -or-
+    ///   </para>
+    ///   <para>
+    ///   The scheme of <paramref name="url"/> is not http.
+    ///   </para>
+    ///   <para>
+    ///   -or-
+    ///   </para>
+    ///   <para>
+    ///   <paramref name="url"/> includes the path segments.
+    ///   </para>
+    ///   <para>
+    ///   -or-
+    ///   </para>
+    ///   <para>
+    ///   <paramref name="username"/> contains an invalid character.
+    ///   </para>
+    ///   <para>
+    ///   -or-
+    ///   </para>
+    ///   <para>
+    ///   <paramref name="password"/> contains an invalid character.
+    ///   </para>
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///   <para>
+    ///   This method is not available if the interface is not for the client.
+    ///   </para>
+    ///   <para>
+    ///   -or-
+    ///   </para>
+    ///   <para>
+    ///   This method is not available when the current state of the interface
+    ///   is neither New nor Closed.
+    ///   </para>
+    /// </exception>
+    public void SetProxy (
+      string url,
+      string username,
+      string password,
+      bool preAuth
+    )
+    {
       if (!_client) {
         var msg = "The interface is not for the client.";
 
@@ -4461,6 +4571,7 @@ namespace WebSocketSharp
         if (url.IsNullOrEmpty ()) {
           _proxyUri = null;
           _proxyCredentials = null;
+          _preAuthProxy = false;
 
           return;
         }
@@ -4469,6 +4580,7 @@ namespace WebSocketSharp
 
         if (username.IsNullOrEmpty ()) {
           _proxyCredentials = null;
+          _preAuthProxy = false;
 
           return;
         }
@@ -4476,6 +4588,7 @@ namespace WebSocketSharp
         var domain = String.Format ("{0}:{1}", _uri.DnsSafeHost, _uri.Port);
 
         _proxyCredentials = new NetworkCredential (username, password, domain);
+        _preAuthProxy = preAuth;
       }
     }
 
